@@ -21,7 +21,7 @@ from tipsheet.config import settings
 from tipsheet.db.models import Bet, Game, PropBet, Team
 from tipsheet.features.props import MARKET_LABELS, PropsData, load_props_data
 
-# Leans sent each day alongside any bets: not staked, graded on their own record.
+# Leans recorded each day alongside any bets: not staked or sent, graded on the Picks page.
 LEANS_PER_DAY = 3
 # No single game carries more than this share of bankroll across its picks.
 _MAX_GAME_STAKE = 0.05

@@ -1,8 +1,8 @@
 """Betting agent: the DB-touching orchestration around the pure `betting` math.
 
 Pre-tip it proposes a sized paper bet for each game where the game model's
-probability — to win, or to cover the spread — disagrees enough with the market (which of those get recorded is the
-daily picks' call — see `picks.py`). After games resolve it settles each
+chance of covering the spread disagrees enough with the market (which of those
+get recorded is the daily picks' call — see `picks.py`). After games resolve it settles each
 bet with CLV (vs. the closing line) and P&L.
 """
 
@@ -49,19 +49,6 @@ def consensus_decimal_odds(odds_rows: list[Odds], closing_only: bool = False) ->
         return None
     return (sum(h for h, _ in lines.values()) / len(lines),
             sum(a for _, a in lines.values()) / len(lines))
-
-
-def best_prices(odds_rows: list[Odds], books: frozenset[str]) -> dict[str, tuple[str, float]]:
-    """{side: (sportsbook, decimal odds)} — the best current price on each side at
-    the named books. A side none of them offers is absent."""
-    out: dict[str, tuple[str, float]] = {}
-    for book, (home, away) in _latest_moneylines(odds_rows).items():
-        if book not in books:
-            continue
-        for side, odds in (("home", home), ("away", away)):
-            if side not in out or odds > out[side][1]:
-                out[side] = (book, odds)
-    return out
 
 
 def _latest_spreads(odds_rows: list[Odds], closing_only: bool = False) -> dict[str, tuple[float, float, float]]:
@@ -125,14 +112,13 @@ def game_candidates(
     kelly_multiplier: float = 0.25,
     max_stake: float = 0.03,
 ) -> list[dict]:
-    """Game bets worth making right now, best edge first. Nothing is recorded.
+    """Spread bets worth making right now, best edge first. Nothing is recorded.
 
     For each predicted game that hasn't tipped and isn't already bet: blend the
-    model's probability toward the current market, to win and to cover the spread,
-    and keep the larger edge if it clears the threshold — one bet a game, since both
-    say the same thing. The market is every book's consensus; the bet is priced
-    at the best of your own books (`MY_BOOKS`), and skipped if none has a playable
-    price.
+    model's chance of covering toward the market's, at each of your own books'
+    lines (`MY_BOOKS`), and keep the best if the edge clears the threshold and the
+    price is playable. Game bets were on the moneyline too until 2026-11-27; those
+    stay in the record, but a long shot says what the spread says with more variance.
 
     The blend leans on the market three to one: game lines are the sharpest market
     there is, and the market sees everything this model does and more. So a game
@@ -160,27 +146,18 @@ def game_candidates(
         if game.tipoff_at is not None and game.tipoff_at <= as_of:
             continue
         odds_rows = session.execute(select(Odds).where(Odds.game_id == game.game_id)).scalars().all()
-        kwargs = dict(market_weight=market_weight, min_edge=min_edge, max_edge=max_edge,
-                      kelly_multiplier=kelly_multiplier, max_stake=max_stake)
-        options: list[tuple[str, float | None, betting.BetDecision]] = []
-        cons = consensus_decimal_odds(odds_rows)
-        if cons is not None:
-            d = decide_bet_decimal(float(pred.predicted_home_win_prob), cons[0], cons[1],
-                                   prices=best_prices(odds_rows, my_books()), **kwargs)
-            if d.side != "none" and d.stake_fraction > 0:
-                options.append(("h2h", None, d))
-        if pred.predicted_spread is not None:
-            line, d = spread_decision(float(pred.predicted_spread), _latest_spreads(odds_rows),
-                                      my_books(), **kwargs)
-            if d is not None:
-                options.append(("spread", line, d))
-        if not options:
+        if pred.predicted_spread is None:
             continue
-        market, line, d = max(options, key=lambda o: o[2].edge)
+        line, d = spread_decision(
+            float(pred.predicted_spread), _latest_spreads(odds_rows), my_books(),
+            market_weight=market_weight, min_edge=min_edge, max_edge=max_edge,
+            kelly_multiplier=kelly_multiplier, max_stake=max_stake)
+        if d is None:
+            continue
         factors = (pred.context_used or {}).get("key_factors") or []
         out.append({"kind": "game", "game_id": game.game_id, "prediction_id": pred.id,
                     "model_version": model_version, "decision": d, "edge": d.edge,
-                    "market": market, "line": line,
+                    "market": "spread", "line": line,
                     "reason": factors[0] if factors else None})
     out.sort(key=lambda c: c["edge"], reverse=True)
     return out
