@@ -18,8 +18,8 @@ export TZ=America/Los_Angeles   # the clock both the schedule and the pipeline r
 # waves of tip-offs (4-5 PM and 6-7 PM Pacific): 90% of games get a check within 75
 # minutes of tip, on the same odds credits as the old 3:30 + 6:30.
 JOBS=(
-  "morning|morning|08:00"           # last night's results, rosters, injuries, news feeds (free)
-  "daily|daily|14:30"               # settle -> injuries + news -> predict -> odds -> picks -> text
+  "morning|morning|08:00"           # results, injuries, news -> predict -> spreads -> spread picks -> text
+  "daily|daily|12:30"               # settle -> injuries + news -> prop odds -> prop picks -> text
   "close|daily-close|15:45 17:45"   # rosters, injuries, new news -> recheck picks -> closing prices
 )
 
@@ -84,11 +84,6 @@ for job in "${JOBS[@]}"; do
   marker="logs/.last-$name"
   last="$(cat "$marker" 2>/dev/null || echo 0)"
   due "$times" "$last" || continue
-  # Woken after 2:30 with the morning run still owed: the daily run does all of it.
-  if [ "$name" = morning ] && due "14:30" "$(cat logs/.last-daily 2>/dev/null || echo 0)"; then
-    date +%s > "$marker"
-    continue
-  fi
 
   LOG="logs/${name}-${TODAY}.log"
   prepare || exit 0

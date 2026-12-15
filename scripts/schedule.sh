@@ -39,7 +39,7 @@ case "$ACTION" in
     for name in morning daily close; do
       [ -e "$REPO/logs/.last-$name" ] || date +%s > "$REPO/logs/.last-$name"
     done
-    echo "Done. Runs at 8:00 (morning), 14:30 (daily), and 15:45 + 17:45 (pre-game checks), Pacific time."
+    echo "Done. Runs at 8:00 (morning), 12:30 (daily), and 15:45 + 17:45 (pre-game checks), Pacific time."
     ;;
   uninstall)
     remove_all

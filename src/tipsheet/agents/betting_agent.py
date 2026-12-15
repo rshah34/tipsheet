@@ -9,7 +9,6 @@ bet with CLV (vs. the closing line) and P&L.
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from statistics import NormalDist
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -19,7 +18,8 @@ from tipsheet import betting
 from tipsheet.betting import decide_bet_decimal, simulate_paper_trade
 from tipsheet.config import my_books
 from tipsheet.db.models import Bet, Game, Odds, Prediction
-from tipsheet.features.games import GAME_MODEL, MARGIN_SD
+from tipsheet.features.games import GAME_MODEL
+from tipsheet.markets import cover_prob, latest_spreads, market_margin
 
 
 def _latest_moneylines(odds_rows: list[Odds], closing_only: bool = False) -> dict[str, tuple[float, float]]:
@@ -49,35 +49,6 @@ def consensus_decimal_odds(odds_rows: list[Odds], closing_only: bool = False) ->
         return None
     return (sum(h for h, _ in lines.values()) / len(lines),
             sum(a for _, a in lines.values()) / len(lines))
-
-
-def _latest_spreads(odds_rows: list[Odds], closing_only: bool = False) -> dict[str, tuple[float, float, float]]:
-    """sportsbook -> (home line, home decimal, away decimal) from each book's newest spread."""
-    rows = [r for r in odds_rows if r.spread_home is not None
-            and r.spread_home_price is not None and r.spread_away_price is not None
-            and (r.is_closing_line or not closing_only)]
-    latest: dict[str, Odds] = {}
-    for r in rows:
-        if r.sportsbook not in latest or r.captured_at > latest[r.sportsbook].captured_at:
-            latest[r.sportsbook] = r
-    return {book: (float(r.spread_home), betting.american_to_decimal(r.spread_home_price),
-                   betting.american_to_decimal(r.spread_away_price))
-            for book, r in latest.items()}
-
-
-def cover_prob(home_margin: float, home_line: float) -> float:
-    """P(home covers `home_line`) when results spread normally around `home_margin`."""
-    return NormalDist().cdf((home_margin + home_line) / MARGIN_SD)
-
-
-def market_margin(spreads: dict[str, tuple[float, float, float]]) -> float | None:
-    """The home margin the market expects: each book's line and de-vigged price read as
-    a margin, averaged. Books hang different lines, so they are compared in points."""
-    if not spreads:
-        return None
-    inv = NormalDist().inv_cdf
-    return sum(-line + MARGIN_SD * inv(betting.devig_two_way(1 / h, 1 / a)[0])
-               for line, h, a in spreads.values()) / len(spreads)
 
 
 def spread_decision(model_margin: float, spreads: dict[str, tuple[float, float, float]],
@@ -149,7 +120,7 @@ def game_candidates(
         if pred.predicted_spread is None:
             continue
         line, d = spread_decision(
-            float(pred.predicted_spread), _latest_spreads(odds_rows), my_books(),
+            float(pred.predicted_spread), latest_spreads(odds_rows), my_books(),
             market_weight=market_weight, min_edge=min_edge, max_edge=max_edge,
             kelly_multiplier=kelly_multiplier, max_stake=max_stake)
         if d is None:
@@ -211,7 +182,7 @@ def settle_bets(session: Session) -> dict:
             won = spread_result(bet.side, float(bet.line), game.home_score - game.away_score)
             bet.won = won
             bet.pnl = 0.0 if won is None else round(stake * (odds - 1) if won else -stake, 4)
-            close = market_margin(_latest_spreads(odds_rows, closing_only=True))
+            close = market_margin(latest_spreads(odds_rows, closing_only=True))
             if close is not None:
                 home_line = float(bet.line) if bet.side == "home" else -float(bet.line)
                 p_home = cover_prob(close, home_line)

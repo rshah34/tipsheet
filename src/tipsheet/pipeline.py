@@ -2,14 +2,15 @@
 
 Each step is isolated — a flaky nba_api / odds / Claude call is logged and the
 run continues, so an unattended scheduled job never dies on one bad step. Two
-runs make up the day:
+kinds of run make up the day:
 
-* daily — mid-afternoon, everything in order: settle what finished, read the
-          injuries and news, predict tonight's games, take current game and prop
-          prices, choose the day's few best bets across both, and text them.
-          Late on purpose: props are won on knowing who plays, which firms up
-          through the day, and the recorded price is the one on offer when the
-          text goes out.
+* morning — settle what finished and read the injuries and news, then predict
+          tonight's games, buy the spreads, and text any spread picks. Early on
+          purpose: spreads move toward the model before the afternoon, so by then
+          the move is gone.
+* daily — mid-afternoon: catch up again, price the props, choose any prop picks,
+          and text the day's card. Late on purpose: props are won on knowing who
+          plays, which firms up through the day.
 * close — near tip: re-read the rosters and the injury report and text an update
           if they undercut a pick, then re-capture game lines and the prop markets we hold, which
           become the closing prices CLV is measured against.
@@ -107,17 +108,40 @@ def _catch_up(session: Session) -> dict:
     }
 
 
-def run_morning(session: Session) -> dict:
-    """The morning catch-up, so the site has last night by breakfast: finals and box
-    scores, bets settled and projections graded, rosters, the injury report, and the
-    news feeds read before the night's stories scroll off them. No odds credits, no
-    Claude, no text; pricing waits for the afternoon, when availability is firmer."""
-    return _catch_up(session)
+def _choose(session: Session, on: date, data, **kinds) -> dict:
+    result = picks.make_picks(session, on, data=data, **kinds)
+    result["picks"] = [digest.pick_label(c) for c in result["picks"]]
+    result["leans"] = [digest.pick_label(c) for c in result["leans"]]
+    return result
+
+
+def run_morning(session: Session, on: date | None = None) -> dict:
+    """Catch up so the site has last night by breakfast, then the spreads: read the
+    news about tonight's teams, predict the games, buy the lines, and text any spread
+    picks (nothing is sent when there are none)."""
+    on = on or date.today()
+    steps = _catch_up(session)
+    teams = _slate_teams(session, on)
+    if not teams:
+        return steps
+    data = load_props_data(session)
+    steps |= {
+        "signals": _step(
+            session, "news-signals", lambda: news_agent.extract_signals(session, team_ids=teams)),
+        "predict": _step(session, "predict", lambda: [
+            p.game_id for p in analysis_agent.run_predictions(session, on, data=data)]),
+        # Prices last, so they are as fresh as they can be when the picks are made.
+        "odds": _step(session, "ingest-odds", lambda: data_agent.sync_odds(session)),
+        "picks": _step(session, "picks", lambda: _choose(session, on, data, props=False)),
+    }
+    if (steps["picks"].get("result") or {}).get("placed"):
+        steps["notify"] = _step(session, "notify", lambda: _send_digest(session, on))
+    return steps
 
 
 def run_daily(session: Session, on: date | None = None) -> dict:
-    """Catch up, then price tonight: results → settlement → news → predictions →
-    current game + prop prices → the day's picks → text."""
+    """Catch up, then the props: results → settlement → news → prop prices → any prop
+    picks → the day's card, spreads from the morning included."""
     on = on or date.today()
     steps = _catch_up(session)
     teams = _slate_teams(session, on)
@@ -126,31 +150,22 @@ def run_daily(session: Session, on: date | None = None) -> dict:
         return steps
 
     data = load_props_data(session)  # one read of the box-score history, last night's included
-
-    def choose() -> dict:
-        result = picks.make_picks(session, on, data=data)
-        result["picks"] = [digest.pick_label(c) for c in result["picks"]]
-        result["leans"] = [digest.pick_label(c) for c in result["leans"]]
-        return result
-
     steps |= {
         "signals": _step(
             session, "news-signals", lambda: news_agent.extract_signals(session, team_ids=teams)),
-        "predict": _step(session, "predict", lambda: [
-            p.game_id for p in analysis_agent.run_predictions(session, on, data=data)]),
-        # Prices last, so they are as fresh as they can be when the picks are made.
-        "odds": _step(session, "ingest-odds", lambda: data_agent.sync_odds(session)),
         "prop_odds": _step(session, "prop-odds", lambda: props_agent.sync_prop_odds(session, data=data)),
-        "picks": _step(session, "picks", choose),
-        "notify": _step(session, "notify", lambda: _send_digest(session, on)),
+        "picks": _step(session, "picks", lambda: _choose(session, on, data, games=False)),
     }
+    new = bool((steps["picks"].get("result") or {}).get("placed"))
+    steps["notify"] = _step(session, "notify", lambda: _send_digest(session, on, quiet=not new))
     return steps
 
 
-def _send_digest(session: Session, on: date) -> dict:
-    """The day's message; a day with no bets (leans only, or nothing) goes out quietly."""
+def _send_digest(session: Session, on: date, quiet: bool = False) -> dict:
+    """The day's message; one with nothing new (no bets, or only the morning's spreads
+    again) goes out quietly."""
     text = digest.best_bets(session, on)
-    return {"text": notify.send(text, quiet=digest.NO_BETS in text)}
+    return {"text": notify.send(text, quiet=quiet or digest.NO_BETS in text)}
 
 
 def _game_odds(session: Session, on: date) -> dict:

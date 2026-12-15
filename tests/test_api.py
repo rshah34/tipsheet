@@ -1,7 +1,7 @@
 """API tests: route wiring and the pure helpers behind the dashboard. DB/network-free."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -173,3 +173,48 @@ def test_season_lines_never_pass_off_last_season_as_this_one():
     out_all_year = views.season_lines(last, "2026-27")
     assert out_all_year["season"] is None and out_all_year["l5"] is None
     assert out_all_year["last_season"]["season"] == "2025-26" and out_all_year["last_season"]["pts"] == 12.0
+
+
+# --------------------------------------------------------------------------- #
+# What leads the news.
+# --------------------------------------------------------------------------- #
+def _news_world():
+    """A star (player 1) and a bench player (2), both last seen Jan 19; their team has
+    played three games since."""
+    star, bench = _log(10, pts=28, reb=8, ast=7), _log(10, minutes=12, pts=4, reb=1, ast=1)
+    games = [SimpleNamespace(game_id=f"m{d}", game_date=date(2026, 1, d)) for d in (21, 23, 25)]
+    return SimpleNamespace(logs={1: star, 2: bench}, current_team={1: 1, 2: 1},
+                           team_games={1: games}, team_box={(g.game_id, 1): {} for g in games})
+
+
+def _news(player, hours_ago, days_valid=5, kind="out"):
+    at = _NOW - timedelta(hours=hours_ago)
+    return views.news_agent.Report(SimpleNamespace(
+        player_id=player, kind=kind, confidence=0.9, published_at=at, created_at=at,
+        expires_at=at + timedelta(days=days_valid)), sources=1, since=at)
+
+
+_NOW = datetime(2026, 1, 26, 20, tzinfo=timezone.utc)
+
+
+def _order(*reports):
+    return [(r.signal.player_id, r.signal.kind) for r in views._most_notable(_news_world(), list(reports), _NOW)]
+
+
+def test_a_stars_news_leads_a_bench_players():
+    assert _order(_news(2, 1), _news(1, 6)) == [(1, "out"), (2, "out")]
+    assert _order(_news(None, 1), _news(1, 6))[0] == (1, "out")     # a name nobody has stats for
+
+
+def test_old_news_about_a_star_gives_way_to_fresh_news():
+    assert _order(_news(1, 24 * 5), _news(2, 1)) == [(2, "out"), (1, "out")]
+
+
+def test_missing_one_more_game_is_not_news_but_a_new_timeline_is():
+    routine, timeline = _news(1, 1, days_valid=1), _news(1, 1, days_valid=10)
+    assert views._broke(_news_world(), routine).date() == date(2026, 1, 21)   # his first missed game
+    assert views._broke(_news_world(), timeline) == timeline.since
+    assert _order(routine, _news(2, 1)) == [(2, "out"), (1, "out")]
+    # The first games he misses are news: nothing before them to repeat.
+    fresh = _news(1, 24 * 5, days_valid=1)
+    assert views._broke(_news_world(), fresh) == fresh.since

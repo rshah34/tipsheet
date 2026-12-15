@@ -78,7 +78,7 @@ function GameTile({ game }: { game: GameCard }) {
   );
 }
 
-/** The strongest current reports, league-wide. */
+/** The most notable current reports, league-wide. */
 function LatestNews() {
   const { data } = useApi<Report[]>("/news");
   if (!data || data.length === 0) return null;

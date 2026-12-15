@@ -54,15 +54,15 @@ def _run_logged(name: str, fn) -> None:
 
 @app.command()
 def morning():
-    """The morning catch-up: last night's results and box scores, settlement, rosters,
-    injuries, and the news feeds. Free: no odds credits, no Claude, no text."""
+    """The morning run: last night's results and box scores, settlement, rosters,
+    injuries and news, then predict → spreads → spread picks → text (only if one)."""
     _run_logged("morning", pipeline.run_morning)
 
 
 @app.command()
 def daily():
-    """The afternoon run: settle finished games → injuries + news → predict →
-    current odds → choose the day's picks → text them."""
+    """The afternoon run: settle finished games → injuries + news → prop odds →
+    prop picks → text the day's card."""
     _run_logged("daily", pipeline.run_daily)
 
 

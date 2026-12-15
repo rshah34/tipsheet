@@ -83,18 +83,23 @@ def make_picks(
     data: PropsData | None = None,
     as_of: datetime | None = None,
     dry_run: bool = False,
+    games: bool = True,
+    props: bool = True,
 ) -> dict:
-    """Price everything bettable, choose the day's picks, and record them.
+    """Price everything bettable (or only the spreads, or only the props), choose the
+    day's picks, and record them. The morning run takes the spreads and the afternoon
+    the props: game lines move toward the model by the afternoon, and props hang on who
+    plays, which firms up through the day.
 
     `MAX_DAILY_BETS` caps the whole day however many times this runs. `dry_run`
     chooses but records nothing.
     """
     as_of = as_of or datetime.now(timezone.utc)
-    games = betting_agent.game_candidates(session, game_date, as_of=as_of)
-    props = props_agent.price_props(session, game_date, data=data, as_of=as_of,
-                                    log_lines=not dry_run)
+    game_list = betting_agent.game_candidates(session, game_date, as_of=as_of) if games else []
+    prop_list = props_agent.price_props(session, game_date, data=data, as_of=as_of,
+                                        log_lines=not dry_run) if props else []
     slots = settings.max_daily_bets - picks_made(session, game_date)
-    chosen = choose(games, props, slots)
+    chosen = choose(game_list, prop_list, slots)
 
     placed = 0
     if not dry_run:
@@ -106,7 +111,7 @@ def make_picks(
     # Leans: the model's own biggest disagreements with the line (trusting it fully,
     # under the same cap on how far it may stray), for players not already picked.
     leans: list[dict] = []
-    room = LEANS_PER_DAY - picks_made(session, game_date, lean=True)
+    room = LEANS_PER_DAY - picks_made(session, game_date, lean=True) if props else 0
     if room > 0:
         picked = {c["player_id"] for c in chosen if c["kind"] == "prop"}
         pool = props_agent.price_props(session, game_date, data=data, as_of=as_of,
@@ -114,7 +119,7 @@ def make_picks(
         leans = [c for c in pool if c["player_id"] not in picked][:room]
         if not dry_run:
             props_agent.record_prop_bets(session, leans, as_of, lean=True)
-    return {"date": str(game_date), "game_candidates": len(games), "prop_candidates": len(props),
+    return {"date": str(game_date), "game_candidates": len(game_list), "prop_candidates": len(prop_list),
             "slots": max(slots, 0), "placed": placed, "picks": chosen, "leans": leans}
 
 

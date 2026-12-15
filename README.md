@@ -59,8 +59,8 @@ best bets, and scores itself against closing lines.
   ntfy (a free app): each with a one-line reason and how far the price can move before
   it is a pass. A day with a pick buzzes; "No bets today" arrives silently. A second
   notification follows only if late news undercuts a pick.
-- **Runs live** — a free morning catch-up (results, rosters, injuries, news feeds), one
-  afternoon run that does the whole loop (settle, read, predict, pick, text), and two
+- **Runs live** — a morning run (results, injuries, news, then spread picks while the
+  line is still soft), an afternoon run for props (settle, read, price, pick, text), and two
   pre-game checks that read the latest news, re-check the picks and snapshot closing
   prices, with per-step error isolation.
 
@@ -87,7 +87,7 @@ best bets, and scores itself against closing lines.
    └──────────────┘          └──────────────┘      └──────────────────┘
           │                         │                      │
           └──────────  BACKTEST (replay a season)  ────────┘
-   LIVE PIPELINE (morning catch-up · afternoon picks · two pre-game checks)
+   LIVE PIPELINE (morning spreads · afternoon props · two pre-game checks)
 ```
 
 ## Getting started
@@ -120,8 +120,8 @@ All commands run via `uv run tipsheet <command>`.
 
 ### Daily operation (in season)
 ```bash
-tipsheet morning          # 8 AM catch-up: last night's results + settlement, rosters, injuries, news feeds (free)
-tipsheet daily            # settle finished games → rosters + injuries + news → predict → current odds → 2–3 picks → text them
+tipsheet morning          # 8 AM: last night's results + settlement, injuries, news → predict → spreads → spread picks → text
+tipsheet daily            # 12:30 PM: settle, injuries + news → prop odds → prop picks → the day's card
 tipsheet daily-close      # near tip: rosters + injuries + new news, re-check picks (text if one is undercut) + the closing prices CLV is measured against
 ```
 `scripts/schedule.sh install` runs these on a timer — see [scripts/SCHEDULING.md](scripts/SCHEDULING.md),

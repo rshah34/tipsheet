@@ -24,17 +24,17 @@ One launchd job calls `scripts/run_due.sh` every 15 minutes, and the script runs
 
 | Job | Time (PT) | Runs | Why then |
 |-----|--------------|------|----------|
-| morning | 8:00 | `morning` | last night is on the site by breakfast, and the news feeds are read before overnight stories scroll off them |
-| daily | 14:30 | `daily` | ~90 min before the first evening tips; **the best-bets text** |
+| morning | 8:00 | `morning` | last night on the site by breakfast, then **the spread picks**, taken before the line moves toward the model (it had by 2:30, so the bets there beat the close by nothing) |
+| daily | 12:30 | `daily` | **the prop picks** and the day's card, once every team's shootaround news is in |
 | close | 15:45 and 17:45 | `daily-close` | just before the two waves of tip-offs (4–5 PM and 6–7 PM Pacific) — late news and the closing prices |
 
 **Why these check times.** Placed against this season's schedule, 3:45 and 5:45 give 90% of games a check within 75 minutes of tip, against 58% for 3:30 and 6:30, on the same odds credits. A third check would reach 100% but costs credits the free odds plan doesn't have to spare.
 
-**Why the picks don't depend on the morning run.** Everything they need — last night's results, the injury report, the news, the game predictions — is refreshed again at 2:30, minutes before the prices are taken, so a missed morning run costs nothing but a stale site.
+**Why spreads and props are picked at different times.** Spreads were moving toward the model between the night before and 2:30, then not at all to tip, so the morning is when a spread pick is worth most. Props hang on who plays, so they wait for the shootaround news. Whatever lands later is caught by the pre-game checks, which flag a pick the news undercuts.
 
-**The picks.** Each day the bot records and texts at most `MAX_DAILY_BETS` bets (default 3), chosen across game winners and player props by edge — the probability it would size on, minus the market's. When both kinds qualify, the best of each is included. They are chosen in the afternoon because props are won on knowing who plays, which firms up through the day (with *stale* availability the projections are worse than with none), and because the price recorded is then the one on offer when the text reaches you.
+**The picks.** Each day the bot records and texts at most `MAX_DAILY_BETS` bets (default 3): spreads in the morning, props at 12:30, each ranked by edge — the probability it would size on, minus the market's. A morning with a spread pick sends it straight away; the 12:30 card repeats it, quietly unless a prop pick was added.
 
-**Afternoon games are not bet.** A game that tips before the run (weekend and holiday matinees) is skipped: no prediction, no pick. To cover them, run `tipsheet daily` by hand in the morning; the afternoon run then keeps to the same daily cap.
+**Matinees.** Spreads for a weekend or holiday matinee are picked at 8:00 like any other game. Its props are only priced if it tips after 12:30.
 
 **Why the close is its own run.** CLV — did you get a better number than the close — only exists if the bet and the close are different snapshots. Merge them and CLV is always ~0, which guts the metric the whole system is scored on.
 
@@ -42,7 +42,7 @@ One launchd job calls `scripts/run_due.sh` every 15 minutes, and the script runs
 
 ### When the Mac is asleep at run time
 
-A sleeping Mac runs nothing. launchd fires the job once on the next wake, and `scripts/run_due.sh` runs each job whose time has passed since it last ran: morning, then daily, then close (a morning run still owed after 2:30 is skipped, since the daily run does all of it). Each job records when it last finished (`logs/.last-morning`, `logs/.last-daily`, `logs/.last-close`), so none runs twice; one that crashes is tried again 15 minutes later, and with no internet it waits rather than running. It also waits for Wi-Fi, starts Docker if the database isn't up, and holds the Mac awake until the run finishes.
+A sleeping Mac runs nothing. launchd fires the job once on the next wake, and `scripts/run_due.sh` runs each job whose time has passed since it last ran: morning, then daily, then close. A morning run still owed in the afternoon runs anyway, since it is the one that picks the spreads. Each job records when it last finished (`logs/.last-morning`, `logs/.last-daily`, `logs/.last-close`), so none runs twice; one that crashes is tried again 15 minutes later, and with no internet it waits rather than running. It also waits for Wi-Fi, starts Docker if the database isn't up, and holds the Mac awake until the run finishes.
 
 A plugged-in Mac with the lid closed still wakes briefly in the background now and then (Power Nap), and a run that lands in one of those wakes can go through. Don't count on it for a game day: that run takes minutes and sends a text, and a background wake can end first.
 
@@ -71,7 +71,7 @@ Every digest is also written to `logs/digest-<date>.txt`, so a failed send loses
 
 ## Claude API cost
 
-One thing in the scheduled runs calls Claude — reading the news, at 2:30 and again at the pre-game checks for articles new since — and every call is logged to `logs/api-usage.jsonl` (`tipsheet costs` totals it). Game predictions come from a statistical model and cost nothing. Ask and the research agent run only when you start them. A question costs about a cent (at most $2 a day from the dashboard) and is logged as `ask`; a research run is capped by `--budget` (default $2) and logged as `research`.
+One thing in the scheduled runs calls Claude — reading the news, in the morning and at 12:30 and again at the pre-game checks for articles new since — and every call is logged to `logs/api-usage.jsonl` (`tipsheet costs` totals it). Game predictions come from a statistical model and cost nothing. Ask and the research agent run only when you start them. A question costs about a cent (at most $2 a day from the dashboard) and is logged as `ask`; a research run is capped by `--budget` (default $2) and logged as `research`.
 
 | Call | When | Model | Measured cost |
 |------|------|-------|---------------|

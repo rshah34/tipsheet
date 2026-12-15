@@ -29,7 +29,7 @@ export default function NewsPage() {
     <div>
       <h1 className="text-2xl font-semibold tracking-tight text-primary">News</h1>
       <p className="mt-1 max-w-2xl text-sm text-secondary">
-        Read from eight feeds and merged; the newest, firmest reports come first.
+        Read from eight feeds and merged; new information on the biggest players comes first.
       </p>
       <div className="my-4 flex flex-wrap items-center gap-2">
         <Segmented
@@ -66,7 +66,7 @@ export default function NewsPage() {
         </>
       ) : (
         <Empty title={team ? "Nothing current on this team" : "No reports match"}>
-          News is read each afternoon for the teams playing that night, and a report drops off once it is out of date.
+          News is read through the day for the teams playing that night, and a report drops off once it is out of date.
         </Empty>
       )}
     </div>

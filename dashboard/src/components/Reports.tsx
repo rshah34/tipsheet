@@ -19,7 +19,7 @@ const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind;
 const meta = (r: Report) =>
   `${r.sources > 1 ? `${r.sources} sources` : "1 source"} · ${pct(r.confidence)} sure${r.published_at ? ` · ${ago(r.published_at)}` : ""}`;
 
-/** Consolidated news reports, strongest first (the API's order). `details: false`
+/** Consolidated news reports, most notable first (the API's order). `details: false`
  * moves the sources, confidence and age into a hover tooltip. */
 export function ReportList({ reports, showPlayer = true, columns = false, details = true }: { reports: Report[]; showPlayer?: boolean; columns?: boolean; details?: boolean }) {
   return (

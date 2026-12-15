@@ -152,3 +152,7 @@ def test_players_are_matched_by_full_name_roster_name_or_a_surname_unique_on_his
     assert news_agent.resolve_player(players, "Nurkić", 20) == 1      # surname, unique on team
     assert news_agent.resolve_player(players, "Aldama", None) is None  # no team to check against
     assert news_agent.resolve_player(players, "Williams", 50) is None  # two on the team
+    # A short first name, on his team only.
+    nick = news_agent.Players({"stephen curry": {(9, 60)}, "seth curry": {(8, 70)}}, {})
+    assert news_agent.resolve_player(nick, "Steph Curry", 60) == 9
+    assert news_agent.resolve_player(nick, "Steph Curry", 70) is None

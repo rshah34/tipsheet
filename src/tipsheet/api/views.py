@@ -19,6 +19,7 @@ from tipsheet.agents import betting_agent, data_agent, news_agent, props_agent
 from tipsheet.agents.data_agent import _season_for_date
 from tipsheet.data.nba_stats import is_preseason
 from tipsheet.features.games import GAME_MODEL, MARGIN_SD
+from tipsheet.markets import market_line_from_odds
 from tipsheet.research import agent as research_agent
 from tipsheet.research import tools as research_tools
 from tipsheet.db.models import (
@@ -207,20 +208,55 @@ def _injury_rows(session: Session, team_id: int, now: datetime, game_date: date)
     ]
 
 
-# How fast a report fades from the top of a news list: half as prominent every two
-# days. Display only — what the models read is ranked on how firmly it is sourced.
-_NEWS_HALF_LIFE_DAYS = 2.0
+# How fast a report fades from the top of a news list: half as prominent every day.
+# Display only — what the models read is ranked on how firmly it is sourced.
+_NEWS_HALF_LIFE_DAYS = 1.0
+# How big a name someone with nothing to show lately is, against a star's 45 or so.
+_LEAST_PROMINENT = 4.0
+# A ruling good for no longer than this is about the next game only.
+_NEXT_GAME_ONLY = timedelta(days=2)
 
 
-def _newest_and_firmest(reports: list[news_agent.Report], now: datetime,
-                        limit: int | None = None) -> list[news_agent.Report]:
-    """News in reading order: how firm and widely reported it is, discounted by age,
-    so this morning's solid report outranks last week's and a rumour stays below both.
-    Age counts from when the story broke, not from its latest repeat."""
+def _prominence(data: PropsData, player_id: int | None, now: datetime) -> float:
+    """How much a player matters, by what he puts up a night (fantasy points) over
+    his last 20 games of the past year."""
+    recent = [g for g in data.logs.get(player_id, ())
+              if g.game_date > now.date() - timedelta(days=365)][-20:]
+    if not recent:
+        return _LEAST_PROMINENT
+    total = sum(g.pts + 1.2 * g.reb + 1.5 * g.ast + 3 * (g.stl + g.blk) - g.tov for g in recent)
+    return max(total / len(recent), _LEAST_PROMINENT)
+
+
+def _broke(data: PropsData, r: news_agent.Report) -> datetime | None:
+    """When a story was last news. Sitting out one more game, after missing two or
+    more in a row, isn't: that dates from the first game he missed."""
+    s = r.signal
+    broke = r.since or s.published_at or s.created_at
+    log = data.logs.get(s.player_id)
+    if (not log or broke is None or s.kind not in ("out", "doubtful", "questionable")
+            or s.expires_at - (s.published_at or broke) > _NEXT_GAME_ONLY):
+        return broke
+    team = data.current_team.get(s.player_id, log[-1].team_id)
+    missed = [g.game_date for g in data.team_games.get(team, ())
+              if log[-1].game_date < g.game_date < league_today(broke)
+              and (g.game_id, team) in data.team_box]
+    if len(missed) < 2:
+        return broke
+    return datetime.combine(missed[0], datetime.min.time(), timezone.utc)
+
+
+def _most_notable(data: PropsData, reports: list[news_agent.Report], now: datetime,
+                  limit: int | None = None) -> list[news_agent.Report]:
+    """News in reading order: how much the player matters, how firm and widely
+    reported it is, and how new — so a star's fresh injury leads, while a bench
+    player's, or what everyone already knew about the star, waits below. Age counts
+    from when the story broke, not from its latest repeat."""
     def score(r: news_agent.Report) -> float:
-        published = r.since or r.signal.published_at or r.signal.created_at
-        age = max((now - published).total_seconds() / 86400, 0.0) if published else 0.0
-        return r.weight * 0.5 ** (age / _NEWS_HALF_LIFE_DAYS)
+        broke = _broke(data, r)
+        age = max((now - broke).total_seconds() / 86400, 0.0) if broke else 0.0
+        return (r.weight * _prominence(data, r.signal.player_id, now)
+                * 0.5 ** (age / _NEWS_HALF_LIFE_DAYS))
 
     return sorted(reports, key=score, reverse=True)[:limit]
 
@@ -246,7 +282,7 @@ def _team_reports(session: Session, team_ids: list[int], now: datetime, teams: d
             if i["return_date"] is not None and i["return_date"] - today > _LONG_TERM}
     reports = [r for r in news_agent.team_news(session, team_ids, now, limit=200)
                if r.signal.kind != "out" or normalize_name(r.signal.player_name) not in gone]
-    return [_report(r, teams) for r in _newest_and_firmest(reports, now, limit)]
+    return [_report(r, teams) for r in _most_notable(props_data(session), reports, now, limit)]
 
 
 def player_detail(session: Session, player_id: int) -> dict | None:
@@ -284,8 +320,8 @@ def player_detail(session: Session, player_id: int) -> dict | None:
     nxt = _next_game(session, team_id, today) if team_id is not None else None
     slate = props_agent.slate_for(session, data, nxt.game_date if nxt else today, now)
     out["reports"] = [_report(r, teams)
-                      for r in _newest_and_firmest(
-                          news_agent.consolidate(slate.signals.get(player_id, [])), now)]
+                      for r in _most_notable(
+                          data, news_agent.consolidate(slate.signals.get(player_id, [])), now)]
     if team_id is None:
         return out
 
@@ -320,11 +356,9 @@ def player_detail(session: Session, player_id: int) -> dict | None:
 # Slate + games.
 # --------------------------------------------------------------------------- #
 def _market_home_prob(session: Session, game_id: str) -> float | None:
-    cons = betting_agent.consensus_decimal_odds(
-        session.execute(select(Odds).where(Odds.game_id == game_id)).scalars().all())
-    if cons is None:
-        return None
-    return round((1 / cons[0]) / (1 / cons[0] + 1 / cons[1]), 3)
+    p = market_line_from_odds(
+        session.execute(select(Odds).where(Odds.game_id == game_id)).scalars().all()).home_win_prob
+    return None if p is None else round(p, 3)
 
 
 def _pick_rows(session: Session, where, teams: dict[int, dict]) -> list[dict]:

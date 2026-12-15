@@ -181,12 +181,19 @@ def player_index(session: Session) -> Players:
 
 def resolve_player(players: Players, name: str, team_id: int | None) -> int | None:
     """The player a news item names, or None if it can't be told. A surname on its
-    own ("Nurkic") counts only when exactly one player on his team has it."""
+    own ("Nurkic"), or with a short form of the first name ("Steph Curry"), counts
+    only when exactly one player on his team fits."""
     key = normalize_name(name)
     matches = players.by_name.get(key, set())
     if not matches and key and " " not in key and team_id is not None:
         matches = {(pid, t) for full, ids in players.by_name.items() if full.split()[-1] == key
                    for pid, t in ids if t == team_id}
+    if not matches and " " in key and team_id is not None:
+        first, surname = key.split()[0], key.split()[-1]
+        matches = {(pid, t) for full, ids in players.by_name.items()
+                   for pid, t in ids
+                   if t == team_id and len(first) > 1 and full.split()[-1] == surname
+                   and (full.startswith(first) or first.startswith(full.split()[0]))}
     on_team = {pid for pid, t in matches if t == team_id}
     ids = on_team or {pid for pid, _ in matches}
     return next(iter(ids)) if len(ids) == 1 else None

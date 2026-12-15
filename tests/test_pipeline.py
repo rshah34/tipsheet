@@ -73,9 +73,9 @@ def test_run_daily_settles_before_it_prices_and_texts_last(monkeypatch):
     assert all(pipeline.summarize_run(result).values())
     assert calls == [
         "run_nightly", "sync_rosters", "sync_schedule", "mark_closing_lines", "run_evaluation", "settle_bets",
-        "settle_prop_bets", "sync_news", "load", "extract_signals", "run_predictions",
-        "sync_odds", "sync_prop_odds", "make_picks", "best_bets", "send",
-    ]
+        "settle_prop_bets", "sync_news", "load", "extract_signals",
+        "sync_prop_odds", "make_picks", "best_bets", "send",
+    ]       # spreads are the morning's: no game lines, no predictions
 
 
 def test_run_daily_with_no_games_only_settles(monkeypatch):
@@ -90,11 +90,27 @@ CATCH_UP = ["run_nightly", "sync_rosters", "sync_schedule", "mark_closing_lines"
             "settle_bets", "settle_prop_bets", "sync_news"]
 
 
-def test_the_morning_run_only_catches_up(monkeypatch):
+def test_the_morning_run_catches_up_then_prices_the_spreads(monkeypatch):
     calls = _stub_agents(monkeypatch, teams={1, 2})
     result = pipeline.run_morning(session=None)
     assert all(pipeline.summarize_run(result).values())
-    assert calls == CATCH_UP          # no reading, no odds, no text
+    assert calls == CATCH_UP + ["load", "extract_signals", "run_predictions", "sync_odds", "make_picks"]
+    assert "notify" not in result     # no spread picks, no message
+
+
+def test_the_morning_run_texts_only_when_it_makes_a_pick(monkeypatch):
+    calls = _stub_agents(monkeypatch, teams={1, 2})
+    monkeypatch.setattr(pipeline.picks, "make_picks",
+                        lambda *a, **k: calls.append(k) or {"picks": [], "leans": [], "placed": 1})
+    pipeline.run_morning(session=None)
+    assert any(isinstance(c, dict) and c.get("props") is False for c in calls)   # spreads only
+    assert calls[-2:] == ["best_bets", "send"]
+
+
+def test_the_morning_run_on_a_day_without_games_only_catches_up(monkeypatch):
+    calls = _stub_agents(monkeypatch, teams=set())
+    pipeline.run_morning(session=None)
+    assert calls == CATCH_UP
 
 
 def test_the_pre_game_check_reads_new_news_before_rechecking_picks(monkeypatch):
