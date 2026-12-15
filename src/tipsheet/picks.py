@@ -150,7 +150,8 @@ def recheck(
     player has left the team, is out or in doubt, or if the bet is no longer worth
     its price. A game pick gets a HEADS UP when a regular on the team we backed is
     newly out, or one is back for the other side — the game model isn't re-run, so
-    that is news, not a verdict. Stale availability was the one input that tested
+    that is news, not a verdict. A lean is flagged only when he is out, in doubt or
+    gone, and only on the Picks page. Stale availability was the one input that tested
     worse than none.
     """
     as_of = as_of or datetime.now(timezone.utc)
@@ -171,7 +172,7 @@ def recheck(
     views: dict[tuple[str, int], props_agent.TeamView] = {}
     for bet, game in session.execute(
         select(PropBet, Game).join(Game, PropBet.game_id == Game.game_id)
-        .where(*live, PropBet.settled_at.is_(None), PropBet.flag.is_(None), PropBet.lean.is_(False))
+        .where(*live, PropBet.settled_at.is_(None), PropBet.flag.is_(None))
     ).all():
         if tipped(game) or bet.team_id is None:
             continue
@@ -185,9 +186,11 @@ def recheck(
         if data.current_team.get(bet.player_id) != bet.team_id:
             why = "he is no longer on the team"
         elif bet.player_id in view.out:
-            why = "he is now out, so the bet will void"
+            why = "he is now out, so it will void"
         elif bet.player_id in view.blocked:
             why = f"he is now {view.blocked[bet.player_id]}"
+        elif bet.lean:
+            continue   # leans aren't priced, so only his availability can undercut one
         else:
             proj = view.projections.get(bet.player_id)
             if proj is None:
@@ -205,6 +208,8 @@ def recheck(
             why = "; ".join([*moved, f"the model now has it {model:.0%}, "
                                      f"down from {float(bet.model_prob):.0%}"])
         bet.flag = why
+        if bet.lean:
+            continue   # shown on the Picks page; leans stay out of the message
         updates.append(f"PASS: {bet.player_name} {bet.side} {float(bet.line):g} "
                        f"{MARKET_LABELS.get(bet.market, bet.market)}. {why[0].upper()}{why[1:]}.")
 
