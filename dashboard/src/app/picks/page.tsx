@@ -42,6 +42,51 @@ const columns: Column<Pick>[] = [
   { key: "clv", header: "CLV", align: "right", title: "Closing-line value, in probability points", sort: (p) => p.clv, render: (p) => (p.clv == null ? "" : signed(p.clv * 100)) },
 ];
 
+type Record3 = { w: number; l: number; p: number; units: number };
+
+/** Win-loss(-push) and flat units for settled picks; voids and open picks don't count. */
+function tally(ps: Pick[]): Record3 {
+  const r = { w: 0, l: 0, p: 0, units: 0 };
+  for (const x of ps) {
+    if (x.result === "won") r.w++;
+    else if (x.result === "lost") r.l++;
+    else if (x.result === "push") r.p++;
+    else continue;
+    r.units += x.lean ? (x.result === "won" ? (x.odds ?? 1.909) - 1 : x.result === "lost" ? -1 : 0) : (x.pnl ?? 0) * 100;
+  }
+  return r;
+}
+
+const wl = (r: Record3) => `${r.w}-${r.l}${r.p ? `-${r.p}` : ""}`;
+
+/** A record that is still growing: the season, plus how its latest graded day went. */
+function LiveTile({ label, picks, clv }: { label: string; picks: Pick[]; clv?: number | null }) {
+  const all = tally(picks);
+  const graded = picks.filter((p) => p.result && p.result !== "void");
+  const last = graded.reduce((d, p) => (p.date > d ? p.date : d), "");
+  const day = tally(graded.filter((p) => p.date === last));
+  const open = picks.filter((p) => !p.result).length;
+  return (
+    <Tile
+      label={label}
+      value={all.w + all.l + all.p ? wl(all) : "—"}
+      hint={
+        <>
+          {last && (
+            <span className="font-medium text-primary">
+              {shortDate(last)}: {wl(day)}
+            </span>
+          )}
+          {last && " · "}
+          {signed(all.units, 1)} units
+          {clv != null && ` · CLV ${signed(clv * 100)} pts`}
+          {open > 0 && ` · ${open} open`}
+        </>
+      }
+    />
+  );
+}
+
 /** How the game model in use has done on the games it has predicted live. */
 function GameModelAccuracy() {
   const { data: report } = useApi<BacktestReport>("/game-model");
@@ -82,12 +127,16 @@ export default function PicksPage() {
   if (!data) return <PageState loading={loading} error={error} />;
   const { props, games, spreads, picks } = data;
   const settled = props.n_bets + games.n_bets + spreads.n_bets;
+  // A spread pick carries its line; a moneyline pick doesn't.
+  const spreadPicks = picks.filter((p) => p.kind === "game" && p.line != null);
+  const leans = picks.filter((p) => p.lean);
+  const lastPropBet = picks.filter((p) => p.kind === "prop" && !p.lean).reduce((d, p) => (p.date > d ? p.date : d), "");
 
   return (
     <div>
       <h1 className="text-2xl font-semibold tracking-tight text-primary">Picks</h1>
       <p className="mt-1 max-w-2xl text-sm text-secondary">
-        Every paper bet and how it finished. Closing-line value says more than win-loss over a short run.
+        Spread picks and prop leans, updated every morning once last night&apos;s games are graded.
       </p>
 
       {picks.length === 0 ? (
@@ -99,20 +148,30 @@ export default function PicksPage() {
         </div>
       ) : (
         <>
-          <div className="my-6 grid grid-cols-2 gap-3 lg:grid-cols-3">
-            <Tile label="Prop picks" value={`${props.wins}-${props.losses}${props.pushes ? `-${props.pushes}` : ""}`} hint={`${signed(props.units)} units · ROI ${pct(props.roi, 1)}`} />
+          <div className="my-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <LiveTile label="Spread picks" picks={spreadPicks} clv={spreads.avg_clv} />
+            <LiveTile label="Prop leans · not bets" picks={leans} />
+          </div>
+          <SectionTitle>History{settled ? "" : " (none settled yet)"}</SectionTitle>
+          <Card className="p-2">
+            <SortableTable rows={picks} columns={columns} rowKey={(p) => `${p.game_id}-${p.label}`} initialSort={{ key: "date", dir: "desc" }} pageSize={25} />
+          </Card>
+        </>
+      )}
+
+      {picks.length > 0 && (
+        <details className="group mt-10">
+          <summary className="cursor-pointer text-sm font-medium text-secondary hover:text-primary">
+            Retired records and model checks
+          </summary>
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Tile label="Prop bets" value={`${props.wins}-${props.losses}${props.pushes ? `-${props.pushes}` : ""}`} hint={`${signed(props.units)} units · none since ${lastPropBet ? shortDate(lastPropBet) : "—"}`} />
             <Tile
               label="Prop closing-line value"
               value={props.avg_clv == null ? "—" : `${signed(props.avg_clv * 100)} pts`}
-              hint={props.clv_positive_rate == null ? "no closing prices yet" : `beat the close ${pct(props.clv_positive_rate)} of the time`}
+              hint={props.clv_positive_rate == null ? "no closing prices" : `beat the close ${pct(props.clv_positive_rate)} of the time`}
             />
-            <Tile
-              label="Prop leans"
-              value={props.leans.n ? `${props.leans.wins}-${props.leans.losses}${props.leans.pushes ? `-${props.leans.pushes}` : ""}` : "—"}
-              hint={props.leans.n ? `${signed(props.leans.units)} units at 1 each · not bets` : "not bets; graded after each game"}
-            />
-            <Tile label="Game picks, to win" value={games.n_bets} hint={games.n_bets ? `won ${pct(games.win_rate)} · ROI ${pct(games.roi, 1)}` : "none settled"} />
-            <Tile label="Game picks, spread" value={spreads.n_bets} hint={spreads.n_bets ? `covered ${pct(spreads.win_rate)} · ROI ${pct(spreads.roi, 1)}` : "none settled"} />
+            <Tile label="Moneyline picks" value={games.n_bets} hint={games.n_bets ? `won ${pct(games.win_rate)} · ROI ${pct(games.roi, 1)} · ended Nov 27` : "none settled"} />
             <Tile
               label="Single-stat guidance"
               value={props.guide ? pct(props.guide.hits / props.guide.calls) : "—"}
@@ -120,7 +179,7 @@ export default function PicksPage() {
             />
           </div>
           {props.markets.length > 0 && (
-            <div className="tnum mb-6 space-y-1 text-sm text-secondary">
+            <div className="tnum mt-4 space-y-1 text-sm text-secondary">
               <p>Every prop line priced, bet or not. Brier score, lower is better; bets lean on the model only as far as it beats the market.</p>
               {props.markets.map((m) => (
                 <p key={m.market}>
@@ -133,14 +192,9 @@ export default function PicksPage() {
               ))}
             </div>
           )}
-          <SectionTitle>History{settled ? "" : " (none settled yet)"}</SectionTitle>
-          <Card className="p-2">
-            <SortableTable rows={picks} columns={columns} rowKey={(p) => `${p.game_id}-${p.label}`} initialSort={{ key: "date", dir: "desc" }} pageSize={25} />
-          </Card>
-        </>
+          <GameModelAccuracy />
+        </details>
       )}
-
-      <GameModelAccuracy />
     </div>
   );
 }
